@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CHARGING BREAK</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 15% 0,#12336a 0,transparent 45%),radial-gradient(ellipse at 95% 15%,#59200d 0,transparent 45%),#080b15;color:#eef3ff;font:16px system-ui,sans-serif;min-height:100dvh}
+main{max-width:640px;margin:auto;padding:22px 16px 40px}
+h1{font-size:clamp(28px,8vw,48px);font-style:italic;letter-spacing:-1.8px;text-align:center;margin:10px 0 3px;color:#73dfff;text-shadow:0 0 18px #1785ff}
+h1 span{color:#ff9a4b;text-shadow:0 0 18px #e64b14}
+.sub{text-align:center;color:#a7b8d5;letter-spacing:3px;font-size:12px;margin-bottom:24px}
+.panel{background:#101929eb;border:1px solid #36517a;border-radius:14px;padding:15px;margin:12px 0}
+button,input{font:inherit;border-radius:10px;padding:13px;color:inherit}
+button{background:#172a46;border:1px solid #4074a8;cursor:pointer;font-weight:700;touch-action:manipulation}
+button:disabled{opacity:.38;cursor:default}
+button.primary{background:linear-gradient(115deg,#1268aa,#17385c);border-color:#68d9ff}
+button.orange{background:#5a2a14;border-color:#f89147}
+button.full{width:100%;margin-top:9px}
+input{background:#080f1e;border:1px solid #506488;width:100%;text-align:center;letter-spacing:2px}
+.status{font-size:14px;color:#b9d2ee;line-height:1.6;overflow-wrap:anywhere}
+.room{font-size:30px;font-weight:900;text-align:center;letter-spacing:4px;color:#70e1ff}
+.players{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.player{border:1px solid #f59042;border-radius:12px;padding:13px 10px;background:#311b15;min-width:0}
+.player.enemy{border-color:#41baff;background:#112643}
+.name{font-weight:900;font-size:14px;color:#ffa260}
+.enemy .name{color:#69d7ff}
+.life{font-size:23px;margin:8px 0;letter-spacing:2px}
+.mana{font-size:26px;font-weight:900;color:#7edfff}
+.small{font-size:12px;color:#c3cde2;margin:6px 0;line-height:1.5}
+.turn{font-weight:900;text-align:center;letter-spacing:3px;color:#ffdc78;margin:12px 0}
+.group{margin:17px 0 6px;font-size:14px;font-weight:900;letter-spacing:2px}
+.move{display:flex;align-items:center;text-align:left;gap:10px;width:100%;padding:11px 12px;margin:6px 0;background:#101b2e}
+.move b{display:block}
+.move small{display:block;font-weight:400;color:#bac8e0;font-size:12px;margin-top:4px}
+.cost{margin-left:auto;white-space:nowrap;color:#77dbff;font-size:14px}
+.move.attack{border-color:#aa4946}
+.move.defense{border-color:#397dc8}
+.move.special{border-color:#9765cb}
+.move.heal{border-color:#388c65}
+.move.energy{border-color:#b89640}
+.result{white-space:pre-line;line-height:1.7;font-size:15px}
+.win{text-align:center;font-size:30px;color:#ffda6a;font-weight:900;text-shadow:0 0 18px #a87512}
+.hidden{display:none!important}
+details{font-size:13px;color:#becde4;line-height:1.7}
+a{color:#7dd3fc}
+button:focus-visible,input:focus-visible{outline:2px solid #fff}
+#log{max-height:180px;overflow:auto;white-space:pre-line}
+.footer{font-size:12px;color:#92a4bd;text-align:center;margin-top:20px}
+</style>
+</head>
+<body>
+<main>
+<h1>CHARGING <span>BREAK</span></h1>
+<div class="sub">ONLINE STRATEGY BATTLE</div>
+<section id="lobby" class="panel">
+<h2>対戦モード</h2>
+<button id="host" class="primary full">ルームを作成</button>
+<p class="small">友達にルーム番号を送ろう。</p>
+<input id="joinCode" placeholder="6桁のルーム番号" maxlength="6" inputmode="numeric" autocomplete="off">
+<button id="join" class="orange full">ルームに参加</button>
+<div id="room" class="room"></div>
+<button id="copy" class="full hidden">ルーム番号をコピー</button>
+<p id="network" class="status" role="status"></p>
+<button id="practice" class="full">CPUと練習（通信不要）</button>
+<details>
+<summary>基本ルール</summary>
+ライフ3、初期マナ0。毎ターン開始時にマナ＋1。チャージは追加＋2。同じ技は連続使用不可（通常チャージを除く）。同時にライフ0なら残りマナが多い方が勝利。同数は引き分け。
+</details>
+</section>
+<section id="battle" class="hidden">
+<div class="turn" id="turn"></div>
+<div class="players" id="players"></div>
+<div id="outcome" class="panel result hidden" role="status"></div>
+<div id="winner" class="win"></div>
+<p id="waiting" class="status" role="status"></p>
+<div id="moves"></div>
+<button id="again" class="primary full hidden">再戦を申し込む</button>
+<button id="home" class="full">タイトルに戻る</button>
+<details class="panel">
+<summary>対戦履歴</summary>
+<div id="log"></div>
+</details>
+</section>
+<div class="footer">CHARGING BREAK · 試作版 1.0</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script>
+'use strict';
+
+const M={
+charge:['チャージ',0,'energy','追加マナ＋2（攻撃を受けても成功）'],
+jab:['ジャブ',2,'attack','1ダメージ',1],
+slash:['スラッシュ',3,'attack','1ダメージ・カウンター不可',1],
+strike:['ストライク',4,'attack','2ダメージ',2],
+break:['ブレイク',5,'attack','2ダメージ・カウンター不可',2],
+finish:['フィニッシュ',8,'attack','3ダメージ・反射不可・防御貫通',3],
+guard:['ガード',1,'defense','1軽減／フィニッシュには無効'],
+barrier:['バリア',2,'defense','2軽減／フィニッシュは1軽減'],
+counter:['カウンター',2,'defense','ジャブ・ストライク反射／失敗時は次ターン通常攻撃不可'],
+mirror:['ミラー',4,'defense','フィニッシュ以外の通常攻撃を反射'],
+full:['フルガード',5,'defense','通常攻撃無効／フィニッシュは2軽減'],
+exchange:['交換',6,'special','相手の行動を奪う（奪った技のコストも必要）'],
+seal:['封印',5,'special','攻撃・回復・交換を無効化し次の2ターン封印。必殺技ゲージもリセット。成功時CT4'],
+heal:['ヒール',5,'heal','ライフ＋1（最大3）・CT3・先に回復'],
+u1:['かめ',0,'energy','必殺技第1段階'],
+u2:['はめ',0,'energy','必殺技第2段階'],
+u3:['はー！',0,'energy','必殺技完成・一撃勝利']
+};
+
+const U=['u1','u2','u3'];
+const attack=k=>M[k]?.[2]==='attack';
+const defense=k=>M[k]?.[2]==='defense';
+const ult=k=>U.includes(k);
+const nm=k=>M[k]?.[0]||'なし';
+
+function fresh(){
+return {
+turn:1,
+p:[0,1].map(()=>({
+life:3,mana:1,gauge:0,last:'',
+seal:{},healUntil:0,sealUntil:0,noAttack:0
+})),
+end:false,winner:null,history:[]
+};
+}
+
+function reason(s,i,k){
+const p=s.p[i],m=M[k];
+if(!m)return '不明な技';
+if(p.mana<m[1])return 'マナ不足';
+if(k!=='charge'&&p.last===k)return '連続使用不可';
+if((p.seal[k]||0)>=s.turn)return '封印中';
+if(attack(k)&&p.noAttack>=s.turn)return '攻撃制限中';
+if(k==='heal'&&(p.life===3||p.healUntil>=s.turn))
+return p.life===3?'ライフ満タン':'CT中';
+if(k==='seal'&&p.sealUntil>=s.turn)return 'CT中';
+if(ult(k)&&U[p.gauge]!==k)return '段階未到達';
+return '';
+}
+
+function resolve(s,selected){
+s=JSON.parse(JSON.stringify(s));
+const p=s.p,t=s.turn,a=selected.slice();
+const lines=[`TURN ${t}　P1：${nm(a[0])} ／ P2：${nm(a[1])}`];
+const hit=[0,0],fire=[false,false];
+const say=(i,x)=>lines.push(`P${i+1}：${x}`);
+
+if(a.some((k,i)=>reason(s,i,k)))throw Error('使用できない技');
+
+for(let i=0;i<2;i++){
+if(selected[i]!=='seal')continue;
+let j=1-i,k=selected[j];
+p[i].mana-=5;
+if(attack(k)||k==='heal'||k==='exchange'||ult(k)){
+p[i].sealUntil=t+4;
+a[j]=null;
+if(ult(k)){
+p[j].gauge=0;
+say(i,'封印成功・相手の必殺技ゲージ消失');
+}else{
+p[j].seal[k]=t+2;
+say(i,`${nm(k)}を無効化・次の2ターン封印`);
+}
+}else say(i,'封印失敗');
+a[i]=null;
+}
+
+let stolen=[false,false];
+if(a[0]==='exchange'&&a[1]==='exchange'){
+a[0]=a[1]=null;
+lines.push('交換同士：双方消費なし');
+}else{
+for(let i=0;i<2;i++){
+if(a[i]!=='exchange')continue;
+const j=1-i,k=a[j],v=ult(k)?U[p[i].gauge]:k;
+const extra=M[v]?.[1]||0;
+if(!v||p[i].mana<6+extra||reason(s,i,v)){
+a[i]=null;
+say(i,'交換失敗・消費なし');
+}else{
+p[i].mana-=6;
+a[i]=v;
+a[j]=null;
+stolen[i]=true;
+say(i,`${nm(v)}を奪った！`);
+}
+}
+}
+
+for(let i=0;i<2;i++){
+let k=a[i];
+p[i].last=stolen[i]?k:selected[i];
+if(!k)continue;
+if(k==='charge'){
+p[i].mana+=2;
+say(i,'マナ＋2');
+}else if(k==='heal'){
+p[i].mana-=5;
+p[i].life=Math.min(3,p[i].life+1);
+p[i].healUntil=t+3;
+say(i,'ライフ＋1');
+}else if(attack(k)){
+p[i].mana-=M[k][1];
+}else if(ult(k)){
+if(attack(a[1-i])){
+p[i].gauge=0;
+say(i,'必殺技ゲージリセット');
+}else{
+p[i].gauge++;
+fire[i]=p[i].gauge===3;
+say(i,fire[i]?'必殺技発動！':`必殺技ゲージ ${p[i].gauge}/3`);
+}
+}
+}
+
+for(let i=0;i<2;i++){
+const k=a[i],j=1-i,other=a[j];
+if(!defense(k))continue;
+if(k==='counter'){
+p[i].mana-=2;
+if(other!=='jab'&&other!=='strike'){
+p[i].noAttack=t+1;
+say(i,'カウンター失敗・次ターン通常攻撃不可');
+}
+}else if(attack(other)||fire[j]){
+p[i].mana-=M[k][1];
+}
+}
+
+for(let i=0;i<2;i++){
+const k=a[i],j=1-i,d=a[j];
+if(!attack(k))continue;
+let n=M[k][4];
+if((d==='counter'&&['jab','strike'].includes(k))||(d==='mirror'&&k!=='finish')){
+hit[i]+=n;
+say(j,`${nm(d)}成功・${n}ダメージ反射`);
+continue;
+}
+let reduce=k==='finish'?
+({guard:0,barrier:1,full:2}[d]||0):
+({guard:1,barrier:2,full:3}[d]||0);
+hit[j]+=Math.max(0,n-reduce);
+say(j,`${Math.max(0,n-reduce)}ダメージ`);
+}
+
+for(let i=0;i<2;i++)p[i].life=Math.max(0,p[i].life-hit[i]);
+
+if(fire[0]&&fire[1]){
+p[0].gauge=p[1].gauge=0;
+lines.push('必殺技相殺！');
+}else if(fire[0]||fire[1]){
+p[fire[0]?1:0].life=0;
+}
+
+if(p.some(x=>x.life===0)){
+s.end=true;
+s.winner=p[0].life===0&&p[1].life===0?
+(p[0].mana===p[1].mana?-1:p[0].mana>p[1].mana?0:1):
+p[0].life===0?1:0;
+}else{
+s.turn++;
+p.forEach(x=>x.mana++);
+}
+s.history.push(lines.join('\n'));
+return s;
+}
+
+const $=id=>document.getElementById(id);
+let state,me=0,mode='',peer=null,conn=null,code='';
+let local=null,remoteHash=null,remoteMove=null;
+let revealed=false,busy=false,readyAgain=false,otherAgain=false;
+let session=0,future=[];
+
+const network=x=>$('network').textContent=x;
+const wait=x=>$('waiting').textContent=x;
+
+function cleanup(){
+session++;
+const c=conn,q=peer;
+conn=peer=null;
+mode='';
+if(c)c.close();
+if(q)q.destroy();
+local=remoteHash=remoteMove=null;
+busy=revealed=false;
+future=[];
+}
+
+function home(){
+cleanup();
+$('battle').classList.add('hidden');
+$('lobby').classList.remove('hidden');
+$('room').textContent='';
+$('copy').classList.add('hidden');
+network('');
+$('host').disabled=$('join').disabled=false;
+}
+
+function start(){
+state=fresh();
+local=remoteHash=remoteMove=null;
+revealed=busy=readyAgain=otherAgain=false;
+future=[];
+$('lobby').classList.add('hidden');
+$('battle').classList.remove('hidden');
+render();
+}
+
+function render(){
+const p=state.p;
+$('turn').textContent=`TURN ${String(state.turn).padStart(2,'0')}${state.end?' FINAL':''}`;
+
+$('players').innerHTML=[me,1-me].map((i,j)=>{
+let x=p[i];
+return `<div class="player ${j?'enemy':''}">
+<div class="name">${j?(mode==='cpu'?'CPU':'FRIEND'):'YOU'} · P${i+1}</div>
+<div class="life">${'❤️'.repeat(x.life)}${'♡'.repeat(3-x.life)}</div>
+<div class="mana">💎 ${x.mana}</div>
+<div class="small">必殺技 ${'●'.repeat(x.gauge)}${'○'.repeat(3-x.gauge)} (${x.gauge}/3)</div>
+<div class="small">${x.healUntil>=state.turn?'ヒールCT '+(x.healUntil-state.turn+1)+'　':''}${x.sealUntil>=state.turn?'封印CT '+(x.sealUntil-state.turn+1):''}</div>
+</div>`;
+}).join('');
+
+const last=state.history.at(-1);
+$('outcome').classList.toggle('hidden',!last);
+$('outcome').textContent=last||'';
+$('log').textContent=state.history.slice().reverse().join('\n\n');
+
+$('winner').textContent=state.end?
+(state.winner===-1?'DRAW':state.winner===me?'🏆 YOU WIN!':'YOU LOSE'):'';
+
+$('again').classList.toggle('hidden',!state.end);
+$('again').disabled=readyAgain;
+$('moves').innerHTML='';
+
+if(state.end){
+wait(readyAgain?'相手の再戦を待っています':'対戦終了！');
+return;
+}
+
+wait(local?'選択済み・相手を待っています':'技を選択してください');
+
+for(let [group,label] of [
+['attack','⚡ 攻撃'],
+['defense','🛡 防御'],
+['special','✦ 特殊'],
+['heal','＋ 回復'],
+['energy','💎 チャージ・必殺技']
+]){
+let head=document.createElement('div');
+head.className='group';
+head.textContent=label;
+$('moves').append(head);
+
+for(let [k,m] of Object.entries(M)){
+if(m[2]!==group||ult(k)&&k!==U[p[me].gauge])continue;
+
+const why=reason(state,me,k);
+const b=document.createElement('button');
+b.className='move '+group;
+b.disabled=!!why||!!local||busy;
+b.innerHTML=`<span><b>${m[0]}</b><small>${m[3]}${why?' ｜ 🔒 '+why:''}</small></span><span class="cost">💎 ${m[1]}</span>`;
+b.onclick=()=>choose(k);
+$('moves').append(b);
+}
+}
+}
+
+function send(d){
+if(!conn?.open)throw Error('通信が切断されました');
+conn.send(d);
+}
+
+async function digest(turn,k,nonce){
+const b=await crypto.subtle.digest('SHA-256',
+new TextEncoder().encode(`${turn}:${k}:${nonce}`));
+return Array.from(new Uint8Array(b),
+x=>x.toString(16).padStart(2,'0')).join('');
+}
+
+async function choose(k){
+if(busy||local||state.end||reason(state,me,k))return;
+busy=true;
+render();
+
+if(mode==='cpu'){
+let options=Object.keys(M).filter(v=>!reason(state,1,v));
+let opp=options[Math.floor(Math.random()*options.length)];
+state=resolve(state,[k,opp]);
+busy=false;
+render();
+return;
+}
+
+let sid=session,t=state.turn;
+try{
+let nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),
+x=>x.toString(16).padStart(2,'0')).join('');
+let hash=await digest(t,k,nonce);
+if(sid!==session)return;
+local={k,nonce,hash};
+send({type:'commit',t,hash});
+render();
+advance();
+}catch(e){fail(e.message);}
+}
+
+function advance(){
+if(!local||!remoteHash||!state||state.end)return;
+
+if(!revealed){
+revealed=true;
+try{
+send({type:'reveal',t:state.turn,k:local.k,nonce:local.nonce});
+}catch(e){fail(e.message);return;}
+}
+
+if(remoteMove){
+let a=me===0?[local.k,remoteMove]:[remoteMove,local.k];
+state=resolve(state,a);
+local=remoteHash=remoteMove=null;
+revealed=busy=false;
+render();
+
+const pending=future;
+future=[];
+pending.forEach(receive);
+}
+}
+
+async function receive(d){
+try{
+if(!d||typeof d!=='object')return;
+
+if(d.type==='again'&&state?.end){
+otherAgain=true;
+if(readyAgain)start();
+return;
+}
+
+if(state&&!state.end&&d.t===state.turn+1&&d.type==='commit'){
+if(future.length<2)future.push(d);
+return;
+}
+
+if(!state||d.t!==state.turn||state.end)return;
+
+if(d.type==='commit'){
+if(remoteHash||!/^\w{64}$/.test(d.hash))return;
+remoteHash=d.hash;
+advance();
+}else if(d.type==='reveal'){
+if(!remoteHash||!local||remoteMove)return;
+const sid=session,t=state.turn;
+let h=await digest(t,d.k,d.nonce);
+if(sid!==session||state.turn!==t)return;
+if(h!==remoteHash||reason(state,1-me,d.k))
+throw Error('相手の選択を確認できません');
+remoteMove=d.k;
+advance();
+}
+}catch(e){fail(e.message);}
+}
+
+function fail(msg){
+busy=true;
+network(msg+'。タイトルへ戻って再接続してください。');
+
+if(state&&!$('battle').classList.contains('hidden')){
+render();
+wait(msg+'。タイトルへ戻って再接続してください。');
+}else{
+$('host').disabled=$('join').disabled=false;
+}
+}
+
+function bind(c){
+const sid=session;
+conn=c;
+
+c.on('open',()=>{
+if(sid!==session)return;
+start();
+});
+
+c.on('data',d=>{
+if(sid===session)receive(d);
+});
+
+c.on('close',()=>{
+if(sid===session)fail('相手との接続が終了しました');
+});
+
+c.on('error',e=>{
+if(sid===session)fail(e.message||'通信エラー');
+});
+}
+
+function online(host){
+let input=$('joinCode').value.trim();
+
+if(!host&&!/^\d{6}$/.test(input)){
+network('6桁の番号を入力してください');
+return;
+}
+
+cleanup();
+let sid=session;
+mode='online';
+me=host?0:1;
+state=null;
+$('host').disabled=$('join').disabled=true;
+network('接続準備中…');
+
+if(!window.Peer||!crypto.subtle){
+fail('SafariなどのブラウザでHTTPSページを開いてください');
+return;
+}
+
+code=host?
+String(100000+crypto.getRandomValues(new Uint32Array(1))[0]%900000):
+input;
+
+try{
+peer=host?new Peer('charging-break-v1-'+code):new Peer();
+
+peer.on('error',e=>{
+if(sid===session)
+fail(e.type==='peer-unavailable'?'ルームが見つかりません':e.message||'通信エラー');
+});
+
+peer.on('open',()=>{
+if(sid!==session)return;
+if(host){
+$('room').textContent=code;
+$('copy').classList.remove('hidden');
+network('友達が参加するまでこの画面を開いてください。');
+}else{
+network('友達に接続中…');
+bind(peer.connect('charging-break-v1-'+code,{reliable:true}));
+}
+});
+
+peer.on('connection',c=>{
+if(sid!==session||!host||conn){
+c.close();
+return;
+}
+bind(c);
+});
+}catch(e){fail(e.message);}
+}
+
+$('host').onclick=()=>online(true);
+$('join').onclick=()=>online(false);
+
+$('copy').onclick=async()=>{
+try{
+await navigator.clipboard.writeText(code);
+network('番号をコピーしました！');
+}catch{
+network('上の番号を長押ししてコピーしてください。');
+}
+};
+
+$('practice').onclick=()=>{
+cleanup();
+mode='cpu';
+me=0;
+start();
+};
+
+$('home').onclick=home;
+
+$('again').onclick=()=>{
+if(!state?.end)return;
+if(mode==='cpu'){
+start();
+return;
+}
+try{
+readyAgain=true;
+send({type:'again'});
+if(otherAgain)start();
+else render();
+}catch(e){fail(e.message);}
+};
+</script>
+</body>
+</html>
